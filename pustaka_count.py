@@ -1,15 +1,16 @@
 """
-pustaka_count.py -- fungsi bersama untuk notebook reproduksi naskah
-"Perbandingan Model Regresi Count Statis untuk Jumlah Flow Serangan pada Dataset NF-UNSW-NB15-v3".
+pustaka_count.py -- shared functions for the reproduction notebooks of the article
+"Comparative Analysis of Static Count Regression Models for Attack Flow Counts in the NF-UNSW-NB15-v3 Dataset".
+(File, function, and column names are in Indonesian; see the glossary in README.md.)
 
-Semua notebook 02-06 meng-import file ini, sehingga data, spesifikasi model, dan cara estimasi
-identik di seluruh analisis. Isi:
+All notebooks import this file, so the data, model specifications, and estimation methods are
+identical across all analyses. Contents:
 
-  1. Konstanta & nama variabel
-  2. Penyusunan data (dari V20_fitur_per_menit_per_label.csv)
-  3. Estimasi model: Poisson, NB2, ZIP, ZINB, ZINB-W, Hurdle NB, NB2-WD/ZINB-WD, beta-binomial
-  4. Inferensi: SE HAC (Newey-West), uji Vuong (varians HAC), Diebold-Mariano
-  5. Prediksi: log-peluang prediktif, peluang nol, nilai harapan
+  1. Constants and variable names
+  2. Data preparation (from V20_fitur_per_menit_per_label.csv)
+  3. Model estimation: Poisson, NB2, ZIP, ZINB, ZINB-W, Hurdle NB, NB2-WD/ZINB-WD, beta-binomial
+  4. Inference: HAC (Newey-West) SE, Vuong test (HAC variance), Diebold-Mariano
+  5. Prediction: predictive log-probabilities, zero probabilities, expected values
 """
 import warnings
 import numpy as np
@@ -24,17 +25,17 @@ from scipy.special import gammaln, expit, betaln
 warnings.filterwarnings("ignore")
 
 # ---------------------------------------------------------------------------
-# 1. Konstanta
+# 1. Constants
 # ---------------------------------------------------------------------------
 FILE_V20 = "data/V20_fitur_per_menit_per_label.csv"
-AMBANG = 5                 # menit dengan total flow < 5 dikeluarkan
-BATAS_SESI = "2015-02-01"  # pemisah sesi Januari / Februari
-L_HAC = 20                 # lag Newey-West utama
+AMBANG = 5                 # minutes with fewer than 5 total flows are excluded
+BATAS_SESI = "2015-02-01"  # boundary between session 1 (January) and session 2 (February)
+L_HAC = 20                 # main Newey-West lag
 
 FIT_RAW = ["DURATION_IN", "IN_BYTES", "OUT_BYTES", "SRC_TO_DST_IAT_STDDEV", "DST_TO_SRC_IAT_STDDEV", "MIN_TTL"]
 FITUR = [f + "_avg" for f in FIT_RAW] + ["L7_PROTO_unknown_share"]
-X7 = [f + "_z" for f in FITUR]     # 7 kovariat terstandardisasi
-W = "blok_feb"                     # indikator sesi (0 = Januari, 1 = Februari)
+X7 = [f + "_z" for f in FITUR]     # 7 standardized covariates
+W = "blok_feb"                     # session indicator (0 = January / session 1, 1 = February / session 2)
 
 NAMA = {"DURATION_IN_avg_z": "Durasi inbound", "IN_BYTES_avg_z": "Byte inbound", "OUT_BYTES_avg_z": "Byte outbound",
         "SRC_TO_DST_IAT_STDDEV_avg_z": "SD IAT maju", "DST_TO_SRC_IAT_STDDEV_avg_z": "SD IAT mundur",
@@ -45,14 +46,14 @@ NAMA = {"DURATION_IN_avg_z": "Durasi inbound", "IN_BYTES_avg_z": "Byte inbound",
 
 
 # ---------------------------------------------------------------------------
-# 2. Penyusunan data
+# 2. Data preparation
 # ---------------------------------------------------------------------------
 def baca_v20(path=FILE_V20):
     return pd.read_csv(path, parse_dates=["flow_start_dt"])
 
 
 def _agregasi(v, lebar_menit=1, label=None):
-    """Jumlahkan V20 per jendela waktu. label=None -> semua flow; 0 -> non-serangan saja."""
+    """Sum V20 per time window. label=None -> all flows; 0 -> non-attack flows only."""
     v = v.copy()
     v["jendela"] = v.flow_start_dt.dt.floor(f"{lebar_menit}min")
     v["n_serangan"] = np.where(v.Label == 1, v.n_flow, 0)
@@ -79,22 +80,22 @@ def _lengkapi(d):
 
 
 def siapkan_data(v20, ambang=AMBANG, lebar_menit=1):
-    """Data utama: kovariat = rata-rata semua flow; menit dengan total flow < ambang dikeluarkan."""
+    """Main data: covariates = means over all flows; minutes with total flows < threshold are excluded."""
     d = _agregasi(v20, lebar_menit)
     d = d[d.total_flows >= ambang]
     return _lengkapi(d)
 
 
 def siapkan_data_nonserangan(v20, ambang=AMBANG):
-    """Kovariat dihitung dari flow non-serangan saja. Respons & offset sama dengan data utama.
-    Menit dikeluarkan bila total flow < ambang ATAU flow non-serangan < ambang."""
+    """Covariates computed from non-attack flows only. Response and offset as in the main data.
+    A minute is excluded if total flows < threshold OR non-attack flows < threshold."""
     d = _agregasi(v20, 1, label=0)
     d = d[(d.total_flows >= ambang) & (d.n_flow_sumber_kovariat >= ambang) & d[FITUR].notna().all(axis=1)]
     return _lengkapi(d)
 
 
 # ---------------------------------------------------------------------------
-# 3. Estimasi model
+# 3. Model estimation
 # ---------------------------------------------------------------------------
 def X_of(d, cols):
     return sm.add_constant(d[list(cols)], has_constant="add")
@@ -107,7 +108,7 @@ def fit_poisson(d, cols):
             return r
     except Exception:
         pass
-    # cadangan bila IRLS divergen
+    # fallback if IRLS diverges
     m = sm.Poisson(d.attack_count.values, X_of(d, cols), offset=d.log_total_flows.values)
     st = np.r_[np.log(d.attack_count.sum() / d.total_flows.sum() + 1e-6), np.zeros(len(cols))]
     r1 = m.fit(start_params=st, method="nm", maxiter=20000, disp=0)
@@ -115,7 +116,7 @@ def fit_poisson(d, cols):
 
 
 def fit_nb(d, cols):
-    """NB2 dengan offset. Beberapa metode & titik awal; diambil log-likelihood tertinggi yang terhingga."""
+    """NB2 with offset. Several methods and starting values; the highest finite log-likelihood is kept."""
     y = d.attack_count.values; X = X_of(d, cols); off = d.log_total_flows.values
     m = sm.NegativeBinomial(y, X, offset=off)
     kand = []
@@ -143,8 +144,8 @@ def fit_nb(d, cols):
 
 
 def fit_zi(d, cols, infl_cols=(), dist="nb", starts=(0.0, -0.3, 0.3), start_params=None):
-    """ZINB (dist='nb') atau ZIP (dist='poisson'). Multi-start karena likelihood punya optimum lokal.
-    infl_cols: kovariat komponen nol (kosong = hanya intersep)."""
+    """ZINB (dist='nb') or ZIP (dist='poisson'). Multiple starts because the likelihood has local optima.
+    infl_cols: covariates of the zero component (empty = intercept only)."""
     y = d.attack_count.values; X = X_of(d, cols)
     Xi = X_of(d, list(infl_cols)) if infl_cols else pd.DataFrame({"const": np.ones(len(d))})
     if dist == "nb":
@@ -170,12 +171,12 @@ def fit_zi(d, cols, infl_cols=(), dist="nb", starts=(0.0, -0.3, 0.3), start_para
 
 
 def fit_zinbw(d, cols):
-    """ZINB-W: W di bagian count dan di komponen nol."""
+    """ZINB-W: W in the count part and in the zero component."""
     return fit_zi(d, list(cols) + [W], [W], starts=(0.0, -0.3, 0.3, 2.0, -3.0))
 
 
 def fit_hurdle(d, cols, infl_cols=()):
-    """Hurdle NB: logit (0 vs >0) + NB terpotong-nol untuk y > 0. Mengembalikan dict."""
+    """Hurdle NB: logit (0 vs >0) + zero-truncated NB for y > 0. Returns a dict."""
     y = d.attack_count.values; pos = y > 0
     Xz = X_of(d, list(infl_cols)) if infl_cols else pd.DataFrame({"const": np.ones(len(d))})
     rz = sm.Logit(pos.astype(float), Xz).fit(disp=0)
@@ -201,8 +202,8 @@ def _nbd_logobs(th, y, X, off, Z, Xi):
 
 
 def fit_nbd(d, cols, zi=False, start=None):
-    """NB2-WD (zi=False) atau ZINB-WD (zi=True): log(alpha) = d0 + d1*W, dengan MLE langsung (scipy).
-    cols harus sudah memuat W. Urutan parameter: [beta count..., d0, d1, (g0, g1)]."""
+    """NB2-WD (zi=False) or ZINB-WD (zi=True): log(alpha) = d0 + d1*W, by direct MLE (scipy).
+    cols must already include W. Parameter order: [count betas..., d0, d1, (g0, g1)]."""
     y = d.attack_count.values.astype(float); X = X_of(d, cols).values; off = d.log_total_flows.values
     Z = X_of(d, [W]).values; Xi = Z if zi else None
     f = lambda th: -_nbd_logobs(th, y, X, off, Z, Xi).sum()
@@ -224,7 +225,7 @@ def fit_nbd(d, cols, zi=False, start=None):
 
 
 def start_zinbwd_dari_zinbw(r_zinbw):
-    """Titik awal ZINB-WD dari hasil ZINB-W statsmodels (urutan statsmodels: inflate(2), count(k), alpha)."""
+    """Starting values for ZINB-WD from the statsmodels ZINB-W fit (statsmodels order: inflate(2), count(k), alpha)."""
     p = r_zinbw.params.values
     return np.r_[p[2:-1], np.log(p[-1]), 0.0, p[:2]]
 
@@ -235,8 +236,8 @@ def logobs_nbd(m, d):
 
 
 def mle_nb(d, cols, infl=None):
-    """MLE NB2 (infl=None) atau ZINB (infl = list kovariat nol, [] = intersep) langsung dengan scipy.
-    Dipakai untuk jendela agregasi 2 & 5 menit, tempat optimizer statsmodels kadang macet."""
+    """Direct scipy MLE of NB2 (infl=None) or ZINB (infl = list of zero-component covariates, [] = intercept).
+    Used for the 2- and 5-minute aggregation windows, where the statsmodels optimizer sometimes stalls."""
     y = d.attack_count.values.astype(float); X = X_of(d, cols).values; off = d.log_total_flows.values; k = X.shape[1]
     Xi = None if infl is None else (X_of(d, infl).values if infl else np.ones((len(y), 1)))
 
@@ -267,9 +268,9 @@ def bb_logpmf(y, n, a, b):
 
 
 def fit_bb(d, cols, infl=None, disp=None):
-    """Beta-binomial (infl=None) atau zero-inflated beta-binomial (infl = list kovariat nol) untuk y dari T flow.
-    disp = None (satu dispersi) atau list kovariat untuk log(phi), misalnya [W] untuk dispersi per sesi (BB-WD).
-    Urutan parameter: [beta proporsi (k), delta log-phi (kz), gamma komponen nol]."""
+    """Beta-binomial (infl=None) or zero-inflated beta-binomial (infl = list of zero-component covariates) for y out of T flows.
+    disp = None (single dispersion) or list of covariates for log(phi), e.g. [W] for session-specific dispersion (BB-WD).
+    Parameter order: [proportion betas (k), log-phi deltas (kz), zero-component gammas]."""
     y = d.attack_count.values.astype(float); T = d.total_flows.values.astype(float)
     X = X_of(d, cols).values; k = X.shape[1]
     Z = X_of(d, disp).values if disp else np.ones((len(y), 1)); kz = Z.shape[1]
@@ -294,7 +295,7 @@ def fit_bb(d, cols, infl=None, disp=None):
             r = r2 if r2.fun <= r1.fun else r1
             if best is None or r.fun < best.fun:
                 best = r
-    # pemolesan: likelihood BB datar di sekitar optimum, BFGS/Nelder-Mead bisa berhenti sedikit sebelum maksimum
+    # polishing: the BB likelihood is flat near the optimum, so BFGS/Nelder-Mead may stop slightly before the maximum
     x, f = best.x, best.fun
     for _ in range(4):
         maju = False
@@ -314,11 +315,11 @@ def ringkas(nama, llf, k, n):
 
 
 # ---------------------------------------------------------------------------
-# 4. Inferensi
+# 4. Inference
 # ---------------------------------------------------------------------------
 def hac_se(r, L=L_HAC, putus=None):
-    """SE sandwich Newey-West (Bartlett) dari skor per observasi model statsmodels.
-    putus: label sesi; kovarians silang antar-sesi dinolkan."""
+    """Newey-West (Bartlett) sandwich SE from the per-observation scores of a statsmodels model.
+    putus: session labels; cross-session covariances are set to zero."""
     p = r.params.values
     S = r.model.score_obs(p)
     Hinv = np.linalg.inv(r.model.hessian(p))
@@ -335,7 +336,7 @@ def hac_se(r, L=L_HAC, putus=None):
 
 
 def lrv(m, L, putus=None):
-    """Varians jangka panjang Newey-West untuk deret m."""
+    """Newey-West long-run variance of the series m."""
     e = m - m.mean(); v = e @ e / len(e)
     for l in range(1, L + 1):
         a, b = e[l:], e[:-l]
@@ -346,13 +347,13 @@ def lrv(m, L, putus=None):
 
 
 def vuong_hac(ll1, ll2, L=0, putus=None):
-    """Statistik Vuong (positif = model 1 lebih baik), varians HAC lag L."""
+    """Vuong statistic (positive = model 1 is better), HAC variance with lag L."""
     m = ll1 - ll2
     return np.sqrt(len(m)) * m.mean() / np.sqrt(lrv(m, L, putus))
 
 
 def diebold_mariano(dl, L=20):
-    """Uji Diebold-Mariano untuk selisih skor log per observasi dl (positif = model pertama lebih baik)."""
+    """Diebold-Mariano test for per-observation log-score differences dl (positive = first model is better)."""
     e = dl - dl.mean(); v = e @ e / len(e)
     for l in range(1, min(L, len(e) - 1) + 1):
         v += 2 * (1 - l / (L + 1)) * (e[l:] @ e[:-l]) / len(e)
@@ -361,13 +362,13 @@ def diebold_mariano(dl, L=20):
 
 
 def lr_campuran(lr, k):
-    """p-value LR untuk parameter di batas (Self & Liang): k=1 -> 0.5*chi2(1); k=2 -> chi2(2) sebagai acuan konservatif.
-    CATATAN: di naskah p-value ini TIDAK dilaporkan karena nol mengelompok dalam satu blok waktu."""
+    """LR p-value for a parameter on the boundary (Self & Liang): k=1 -> 0.5*chi2(1); k=2 -> chi2(2) as a conservative reference.
+    NOTE: these p-values are NOT reported in the article because the zeros are clustered in one time block."""
     return 0.5 * stats.chi2.sf(lr, 1) if k == 1 else stats.chi2.sf(lr, k)
 
 
 # ---------------------------------------------------------------------------
-# 5. Prediksi
+# 5. Prediction
 # ---------------------------------------------------------------------------
 def nb_logpmf(y, mu, a):
     r = 1.0 / a
@@ -375,8 +376,8 @@ def nb_logpmf(y, mu, a):
 
 
 def pred(jenis, r, d, cols, infl=None):
-    """Untuk data d: (log-peluang prediktif per observasi, peluang nol, nilai harapan).
-    jenis: 'poisson' | 'nb' | 'zinb' | 'hurdle' | 'nbd'."""
+    """For data d: (per-observation predictive log-probability, zero probability, expected value).
+    jenis (type): 'poisson' | 'nb' | 'zinb' | 'hurdle' | 'nbd'."""
     y = d.attack_count.values.astype(float); off = d.log_total_flows.values
     if jenis == "poisson":
         mu = np.exp(X_of(d, cols).values @ r.params.values + off)
@@ -408,17 +409,17 @@ def pred(jenis, r, d, cols, infl=None):
 
 
 def batas_kronologis(d_utama, proporsi=0.8):
-    """Waktu awal data uji kronologis, dihitung dari data utama (n = 1.460 -> menit ke-1.168)."""
+    """Start time of the chronological test set, computed from the main data."""
     return d_utama.flow_start_dt.iloc[int(proporsi * len(d_utama))]
 
 
 def bagi_kronologis(d, batas):
-    """Validasi kronologis: latih = sebelum `batas`, uji = sejak `batas` (batas yang sama untuk semua set kovariat)."""
+    """Chronological validation: training = before `batas` (boundary), test = from `batas` on (same boundary for all covariate sets)."""
     return (d[d.flow_start_dt < batas].reset_index(drop=True), d[d.flow_start_dt >= batas].reset_index(drop=True))
 
 
 def bagi_per_sesi(d, proporsi=0.8):
-    """Validasi per jendela: 20% akhir tiap sesi sebagai data uji. Mengembalikan (latih, uji_jan, uji_feb)."""
+    """Within-session validation: last 20% of each session as test data. Returns (training, test_session1, test_session2)."""
     tr, te = [], []
     for w in [0, 1]:
         s = d[d[W] == w].sort_values("flow_start_dt"); c = int(proporsi * len(s))
@@ -427,13 +428,13 @@ def bagi_per_sesi(d, proporsi=0.8):
 
 
 # ---------------------------------------------------------------------------
-# 6. Pencocokan dengan angka naskah
+# 6. Comparison with reported numbers
 # ---------------------------------------------------------------------------
 HASIL_CEK = []
 
 
 def cek(label, nilai, naskah, tol):
-    """Bandingkan nilai hasil hitung dengan angka di naskah 04F (selisih mutlak <= tol dianggap cocok)."""
+    """Compare computed values with reported numbers (absolute difference <= tol counts as a match)."""
     ok = bool(np.isfinite(nilai) and abs(nilai - naskah) <= tol)
     HASIL_CEK.append(dict(angka=label, hasil_hitung=nilai, di_naskah=naskah, toleransi=tol, cocok=ok))
     print(f"{'COCOK ' if ok else 'BEDA  '} {label}: hitung = {nilai:,.4f} | naskah = {naskah:,.4f}")
@@ -451,11 +452,11 @@ def ringkasan_cek(nama_file=None):
 
 
 # ---------------------------------------------------------------------------
-# 7. Prediksi beta-binomial (notebook 07)
+# 7. Beta-binomial prediction
 # ---------------------------------------------------------------------------
 def pred_bb(m, d, cols, infl=None):
-    """Untuk hasil fit_bb (m) pada data d: (log-peluang prediktif, peluang nol, nilai harapan).
-    cols = kovariat bagian proporsi; infl = None (BB) atau list kovariat komponen nol ([] = intersep)."""
+    """For a fit_bb result (m) on data d: (predictive log-probability, zero probability, expected value).
+    cols = covariates of the proportion part; infl = None (BB) or list of zero-component covariates ([] = intercept)."""
     y = d.attack_count.values.astype(float); T = d.total_flows.values.astype(float)
     X = X_of(d, cols).values; k = X.shape[1]; th = m["x"]
     Z = X_of(d, m["disp"]).values if m.get("disp") else np.ones((len(y), 1)); kz = Z.shape[1]

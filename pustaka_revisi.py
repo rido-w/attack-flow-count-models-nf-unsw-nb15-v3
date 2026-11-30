@@ -1,16 +1,17 @@
 """
-pustaka_revisi.py -- fungsi tambahan untuk analisis naskah revisi (folder reproduksi) (tanggapan reviewer CAKRAWALA, November 2026).
+pustaka_revisi.py -- additional functions for the analyses of the revised article (reply to the CAKRAWALA reviewers, November 2026).
+(File, function, and column names are in Indonesian; see the glossary in README.md.)
 
-File ini TIDAK menggandakan pustaka_count.py. Semua fungsi lama (siapkan_data, fit_nb, fit_zinbw, fit_nbd,
-fit_bb, pred, hac_se, diebold_mariano, ...) di-import dari pustaka_count.py di folder ini, sehingga data dan
-spesifikasi model identik dengan naskah. Yang ditambahkan di sini:
+This file does NOT duplicate pustaka_count.py. All basic functions (siapkan_data, fit_nb, fit_zinbw, fit_nbd,
+fit_bb, pred, hac_se, diebold_mariano, ...) are imported from pustaka_count.py in this folder, so the data and
+model specifications are identical to the article. Added here:
 
-  1. Lokasi folder & pembacaan data
-  2. Kovariat lag dan respons lag (per sesi, tanpa melintasi celah waktu)
-  3. NB-INGARCH(1,1) log-linear dengan offset (MLE sendiri, rekursi di-reset tiap sesi)
-  4. Diagnostik: residual Pearson, Ljung-Box, bandwidth HAC otomatis (Andrews 1991; Newey-West 1994)
-  5. Uji Diebold-Mariano dengan koreksi Harvey-Leybourne-Newbold, koreksi uji berganda (Holm, BH)
-  6. Fungsi multi-start yang melaporkan semua titik awal (untuk komentar reviewer #10)
+  1. Folder locations and data loading
+  2. Lagged covariates and lagged response (within sessions, not across time gaps)
+  3. Log-linear NB-INGARCH(1,1) with offset (own MLE, recursion reset in each session)
+  4. Diagnostics: Pearson residuals, Ljung-Box, automatic HAC bandwidths (Andrews 1991; Newey-West 1994)
+  5. Diebold-Mariano test with the Harvey-Leybourne-Newbold correction; multiple-testing corrections (Holm, BH)
+  6. Multi-start function that reports all starting values (reviewer comment #10)
 """
 import sys
 from pathlib import Path
@@ -22,24 +23,24 @@ from scipy.optimize import minimize
 from scipy.special import gammaln, expit
 
 # ---------------------------------------------------------------------------
-# 1. Lokasi folder
+# 1. Folder locations
 # ---------------------------------------------------------------------------
 DIR_INI = Path(__file__).resolve().parent
-DIR_04G = DIR_INI                      # pustaka_count.py ada di folder yang sama
+DIR_04G = DIR_INI                      # pustaka_count.py is in the same folder
 DIR_HASIL = DIR_INI / "hasil"
 DIR_HASIL.mkdir(exist_ok=True)
 if str(DIR_04G) not in sys.path:
     sys.path.insert(0, str(DIR_04G))
 
-from pustaka_count import *          # noqa: E402,F401,F403  (semua fungsi & konstanta naskah)
+from pustaka_count import *          # noqa: E402,F401,F403  (all functions and constants used in the article)
 import pustaka_count as pc           # noqa: E402
 
 FILE_V20_PENUH = DIR_INI / "data" / "V20_fitur_per_menit_per_label.csv"
-DIR_CACHE = DIR_INI / "data" / "cache_data_asli"   # agregasi per menit data asli UNSW-NB15 (notebook 01)
+DIR_CACHE = DIR_INI / "data" / "cache_data_asli"   # per-minute aggregates of the original UNSW-NB15 data (notebook 01)
 
 
 def muat_data():
-    """(v20, data utama n = 1.460, data kovariat non-serangan)."""
+    """(v20, main data before artifact removal, non-attack covariate data)."""
     v20 = pc.baca_v20(FILE_V20_PENUH)
     return v20, pc.siapkan_data(v20), pc.siapkan_data_nonserangan(v20)
 
@@ -52,12 +53,12 @@ def simpan(df, nama):
 
 
 # ---------------------------------------------------------------------------
-# 2. Lag
+# 2. Lags
 # ---------------------------------------------------------------------------
 def tambah_lag(d, kolom, maks_celah_menit=1, akhiran="_lag1"):
-    """Tambah kolom lag-1 untuk `kolom`. Lag dihitung di dalam sesi; bila menit sebelumnya tidak ada
-    (awal sesi, atau ada menit yang dikeluarkan karena T < ambang sehingga celah > maks_celah_menit), lag = NaN.
-    Juga menambah 'log1p_y_lag1' = log(1 + y_{t-1}) dan 'share_lag1' = y_{t-1}/T_{t-1}."""
+    """Add lag-1 columns for `kolom`. Lags are computed within sessions; if the previous minute is missing
+    (session start, or minutes excluded because T < threshold so that the gap > maks_celah_menit), lag = NaN.
+    Also adds 'log1p_y_lag1' = log(1 + y_{t-1}) and 'share_lag1' = y_{t-1}/T_{t-1}."""
     d = d.sort_values("flow_start_dt").reset_index(drop=True).copy()
     celah = d.flow_start_dt.diff().dt.total_seconds().div(60)
     sesi_baru = d[pc.W].diff().fillna(1) != 0
@@ -71,7 +72,7 @@ def tambah_lag(d, kolom, maks_celah_menit=1, akhiran="_lag1"):
 
 
 def standardisasi(d, kolom, acuan=None):
-    """z-score kolom (rata-rata/SD dari `acuan`, default d sendiri). Menulis kolom + '_z'."""
+    """z-scores of the columns (mean/SD from `acuan`, default d itself). Writes columns + '_z'."""
     acuan = d if acuan is None else acuan
     d = d.copy()
     for k in kolom:
@@ -80,14 +81,14 @@ def standardisasi(d, kolom, acuan=None):
 
 
 # ---------------------------------------------------------------------------
-# 3. NB-INGARCH(1,1) log-linear dengan offset
+# 3. Log-linear NB-INGARCH(1,1) with offset
 #    eta_t = log T_t + x_t'b + a1*log(1+y_{t-1}) + b1*(eta_{t-1} - log T_{t-1}),  y_t | F_{t-1} ~ NB2(mu_t = exp(eta_t), alpha_s)
-#    Rekursi di-reset pada awal tiap sesi dan setelah celah waktu (eta_{t-1} diganti x_t'b).
-#    Ini setara dengan model log-linear Fokianos & Tjostheim (2011) yang dipakai paket R tscount (link = "log").
+#    The recursion is reset at the start of each session and after time gaps (eta_{t-1} replaced by x_t'b).
+#    This is equivalent to the log-linear model of Fokianos & Tjostheim (2011) used by the R package tscount (link = "log").
 # ---------------------------------------------------------------------------
 def _ingarch_eta(th, X, off, ylag, reset):
-    """eta_t = off_t + lin_t;  lin_t = x_t'b + a1*ylag_t + b1*lin_{t-1}, dengan lin_t = x_t'b pada titik reset.
-    Rekursi linear dihitung per segmen dengan scipy.signal.lfilter (cepat)."""
+    """eta_t = off_t + lin_t;  lin_t = x_t'b + a1*ylag_t + b1*lin_{t-1}, with lin_t = x_t'b at reset points.
+    The linear recursion is computed per segment with scipy.signal.lfilter (fast)."""
     from scipy.signal import lfilter
     k = X.shape[1]
     b, a1, b1 = th[:k], th[k], th[k + 1]
@@ -113,8 +114,8 @@ def _ingarch_desain(d, cols, disp_per_sesi, zi):
 
 
 def ingarch_logobs(th, d, cols, disp_per_sesi=True, zi=False):
-    """Log-peluang per observasi (bersyarat masa lalu) untuk parameter th pada data d (urut waktu).
-    Dipakai juga untuk prediksi satu langkah ke depan: fit pada data latih, evaluasi pada data penuh, ambil baris uji."""
+    """Per-observation log-probabilities (conditional on the past) for parameters th on data d (time-ordered).
+    Also used for one-step-ahead prediction: fit on the training data, evaluate on the full data, take the test rows."""
     d, y, off, X, reset, ylag, Z, Zi = _ingarch_desain(d, cols, disp_per_sesi, zi)
     k = X.shape[1]; kz = Z.shape[1]
     eta = _ingarch_eta(th, X, off, ylag, reset)
@@ -129,23 +130,23 @@ def ingarch_logobs(th, d, cols, disp_per_sesi=True, zi=False):
 
 
 def fit_ingarch(d, cols, disp_per_sesi=True, zi=False, starts=None):
-    """NB-INGARCH(1,1) log-linear. cols = kovariat bagian rata-rata (biasanya [W] atau X7+[W]).
-    disp_per_sesi: log(alpha) = d0 + d1*W.  zi=True: tambah komponen nol logit(pi) = g0 + g1*W.
-    Urutan parameter: [b (konstanta, cols...), a1, b1, d0, (d1), (g0, g1)].
-    Mengembalikan dict (x, llf, k, AIC, BIC, llo, mu, pi, a, d)."""
+    """Log-linear NB-INGARCH(1,1). cols = covariates of the mean (usually [W] or X7+[W]).
+    disp_per_sesi: log(alpha) = d0 + d1*W.  zi=True: adds a zero component logit(pi) = g0 + g1*W.
+    Parameter order: [b (constant, cols...), a1, b1, d0, (d1), (g0, g1)].
+    Returns a dict (x, llf, k, AIC, BIC, llo, mu, pi, a, d)."""
     d = d.sort_values("flow_start_dt").reset_index(drop=True)
     y = d.attack_count.values.astype(float)
     k = len(cols) + 1; kz = 2 if disp_per_sesi else 1
 
     def nll(th):
         th = np.asarray(th)
-        if abs(th[k + 1]) >= 0.999:      # stasioneritas
+        if abs(th[k + 1]) >= 0.999:      # stationarity
             return 1e12
         v = -ingarch_logobs(th, d, cols, disp_per_sesi, zi)[0].sum()
         return v if np.isfinite(v) else 1e12
 
     if disp_per_sesi:
-        base = pc.fit_nbd(d, cols)                      # NB2-WD: titik awal a1 = b1 = 0 (model statis tersarang)
+        base = pc.fit_nbd(d, cols)                      # NB2-WD: starting values a1 = b1 = 0 (nested static model)
         b0 = base["x"][:k]; dd = base["x"][k:k + 2]
     else:
         base = pc.fit_nb(d, cols); b0 = base.params.values[:-1]; dd = np.array([np.log(base.params.values[-1])])
@@ -170,17 +171,17 @@ def fit_ingarch(d, cols, disp_per_sesi=True, zi=False, starts=None):
 
 
 def p0_ingarch(m):
-    """Peluang nol per observasi dari hasil fit_ingarch (bersyarat masa lalu)."""
+    """Per-observation zero probabilities from a fit_ingarch result (conditional on the past)."""
     r = 1 / m["a"]
     p0 = np.exp(r * (np.log(r) - np.log(r + m["mu"])))
     return p0 if m["pi"] is None else m["pi"] + (1 - m["pi"]) * p0
 
 
 # ---------------------------------------------------------------------------
-# 4. Diagnostik
+# 4. Diagnostics
 # ---------------------------------------------------------------------------
 def resid_pearson_nb(y, mu, a, pi=None):
-    """Residual Pearson untuk NB2 atau ZINB (pi = peluang nol struktural)."""
+    """Pearson residuals for NB2 or ZINB (pi = structural-zero probability)."""
     if pi is None:
         return (y - mu) / np.sqrt(mu + a * mu ** 2)
     m = (1 - pi) * mu
@@ -189,7 +190,7 @@ def resid_pearson_nb(y, mu, a, pi=None):
 
 
 def ljung_box(e, lags=(20,), putus=None):
-    """Ljung-Box. putus = label sesi -> juga dihitung per sesi. Mengembalikan dict."""
+    """Ljung-Box. putus = session labels -> also computed per session. Returns a dict."""
     from statsmodels.stats.diagnostic import acorr_ljungbox
     e = np.asarray(e)
     out = {"keseluruhan": acorr_ljungbox(e, lags=list(lags)).lb_stat.iloc[-1]}
@@ -200,7 +201,7 @@ def ljung_box(e, lags=(20,), putus=None):
 
 
 def bandwidth_andrews(S):
-    """Bandwidth Bartlett otomatis Andrews (1991) dengan aproksimasi AR(1) per kolom skor S (n x p)."""
+    """Automatic Andrews (1991) Bartlett bandwidth with an AR(1) approximation per score column of S (n x p)."""
     S = np.asarray(S); n = S.shape[0]
     num = den = 0.0
     for j in range(S.shape[1]):
@@ -216,7 +217,7 @@ def bandwidth_andrews(S):
 
 
 def bandwidth_nw94(S, w=None):
-    """Bandwidth Bartlett Newey-West (1994), plug-in nonparametrik dengan n_pilot = 4(n/100)^(2/9)."""
+    """Newey-West (1994) Bartlett bandwidth, nonparametric plug-in with n_pilot = 4(n/100)^(2/9)."""
     S = np.asarray(S); n = S.shape[0]
     w = np.ones(S.shape[1]) if w is None else np.asarray(w)
     f = (S - S.mean(0)) @ w
@@ -229,17 +230,17 @@ def bandwidth_nw94(S, w=None):
 
 
 def aturan_jempol_nw(n):
-    """Aturan praktis Newey-West: floor(4 (n/100)^(2/9))."""
+    """Newey-West rule of thumb: floor(4 (n/100)^(2/9))."""
     return int(np.floor(4 * (n / 100) ** (2 / 9)))
 
 
 # ---------------------------------------------------------------------------
-# 5. Diebold-Mariano lanjutan
+# 5. Extended Diebold-Mariano
 # ---------------------------------------------------------------------------
 def dm_lengkap(dl, L=20, h=1):
-    """DM untuk selisih skor log per observasi dl (positif = model pertama lebih baik).
-    Mengembalikan dict: rata-rata selisih, DM (NW L), p normal, DM-HLN (koreksi Harvey-Leybourne-Newbold 1997,
-    acuan t_{n-1}), p HLN."""
+    """DM test for per-observation log-score differences dl (positive = first model is better).
+    Returns a dict: mean difference, DM (NW L), normal p, DM-HLN (Harvey-Leybourne-Newbold 1997 correction,
+    t_{n-1} reference), HLN p."""
     dl = np.asarray(dl); n = len(dl)
     s, p = pc.diebold_mariano(dl, L)
     kor = np.sqrt((n + 1 - 2 * h + h * (h - 1) / n) / n)
@@ -265,11 +266,11 @@ def bh(p):
 
 
 # ---------------------------------------------------------------------------
-# 6. Multi-start dengan laporan semua titik awal (komentar #10)
+# 6. Multiple starts with a report of all starting values (comment #10)
 # ---------------------------------------------------------------------------
 def multistart_zinbw(d, cols, n_acak=20, seed=2026):
-    """Fit ZINB-W (statsmodels, p=2) dari titik awal deterministik + n_acak titik awal acak.
-    Mengembalikan DataFrame: titik awal, metode, log-likelihood akhir, norma gradien, konvergen."""
+    """Fit ZINB-W (statsmodels, p=2) from deterministic starting values + n_acak random ones.
+    Returns a DataFrame: starting values, method, final log-likelihood, gradient norm, converged."""
     from statsmodels.discrete.count_model import ZeroInflatedNegativeBinomialP
     rng = np.random.default_rng(seed)
     cc = list(cols) + [pc.W]

@@ -1,11 +1,11 @@
-# Versi paket saat hasil arsip dibuat (November 2026)
-# Pasang dengan:  pip install -r requirements.txt
+# Package versions used to create the archived results (November 2026)
+# Install with:  pip install -r requirements.txt
 numpy==2.5.3
 pandas==3.0.5
 scipy==1.18.1
 statsmodels==0.15.0
 matplotlib==3.11.2
-# untuk menjalankan notebook dan jalankan_semua.py
+# to run the notebooks and run_all.py
 jupyter
 nbformat
 nbclient
