@@ -11,7 +11,7 @@ Notebook 00 (extraction from the raw file, optional) and notebook 10 (R, kernel 
 
 Each notebook is run from the start in a fresh kernel and saved with its new outputs in the same file.
 If a notebook fails, the version with the error message is saved as <name>.FAILED.ipynb, the original file
-is not overwritten, and the next notebook is still run. A summary is written to hasil/LOG_run_all.csv.
+is not overwritten, and the next notebook is still run. A summary is written to results/LOG_run_all.csv.
 
 Close the notebook tabs in Jupyter/VS Code before running this script, so that the new results are not
 overwritten by an older version that is still open.
@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-RESULTS = HERE / "hasil"
+RESULTS = HERE / "results"
 
 # Package versions used to create the archived results (November 2026). Other versions usually work,
 # but the optimization results of zero-inflated models may differ slightly.
@@ -56,16 +56,16 @@ def check_environment():
             ok = False
 
     print("\nData and folders:")
-    v20 = HERE / "data" / "V20_fitur_per_menit_per_label.csv"
-    cache = HERE / "data" / "cache_data_asli"
+    v20 = HERE / "data" / "V20_features_per_minute_per_label.csv"
+    cache = HERE / "data" / "original_data_cache"
     for name, p, required in [
-        ("pustaka_count.py and pustaka_revisi.py", HERE / "pustaka_revisi.py", True),
+        ("count_models.py and revision_tools.py", HERE / "revision_tools.py", True),
         ("Per-minute data V20", v20, True),
-        ("Aggregates R04 (NetFlow per subnet/label)", cache / "R04_netflow_per_menit_subnet_label.csv", True),
-        ("Aggregates R05 (original UNSW-NB15 per minute)", cache / "R05_unsw_asli_per_menit.csv", True),
-        ("Compact ground truth R05c", cache / "R05c_ground_truth_ringkas.csv.gz", True),
+        ("Aggregates R04 (NetFlow per subnet/label)", cache / "R04_netflow_per_minute_subnet_label.csv", True),
+        ("Aggregates R05 (original UNSW-NB15 per minute)", cache / "R05_unsw_original_per_minute.csv", True),
+        ("Compact ground truth R05c", cache / "R05c_ground_truth_compact.csv.gz", True),
         ("Raw NetFlow-v3 file (optional)", HERE.parent / "Data_Set" / "NF-UNSW-NB15-v3" / "data" / "NF-UNSW-NB15-v3.csv", False),
-        ("Original UNSW-NB15 (optional)", HERE.parent / "Data_Set" / "UNSW-NB15-asli" / "UNSW-NB15_1.csv", False),
+        ("Original UNSW-NB15 (optional)", HERE.parent / "Data_Set" / "UNSW-NB15-original" / "UNSW-NB15_1.csv", False),
     ]:
         exists = p.exists()
         print(f"  [{'found' if exists else ('MISSING' if required else 'not found')}] {name}")

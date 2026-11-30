@@ -2,6 +2,6 @@ __pycache__/
 .ipynb_checkpoints/
 *.FAILED.ipynb
 *.pyc
-hasil/LOG_run_all.csv
+results/LOG_run_all.csv
 .DS_Store
 Thumbs.db

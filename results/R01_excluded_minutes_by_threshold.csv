@@ -1,0 +1,5 @@
+threshold,excluded_jan,excluded_feb,inside_block,zeros_excluded,n_remaining
+1,0,0,0,0,1467
+5,1,6,0,7,1460
+10,1,7,0,7,1459
+20,1,7,0,7,1459

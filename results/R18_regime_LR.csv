@@ -1,0 +1,3 @@
+comparison,extra_parameters,LR,implied_AIC_difference
+"ZINB (π intercept only) vs NB2-W, 835 active minutes",1,58.86151965294448,56.86151965294448
+"ZINB-W (π: intercept + W) vs NB2-W, 835 active minutes",2,59.78441013900101,55.78441013900101
