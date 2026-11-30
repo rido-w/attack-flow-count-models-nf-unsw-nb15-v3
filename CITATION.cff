@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use these data or code, please cite the article and this record."
+title: "Data and code for: Comparative Analysis of Static Count Regression Models for Attack Flow Counts in the NF-UNSW-NB15-v3 Dataset"
+type: dataset
+authors:
+  - family-names: Wujudi
+    given-names: Muhammad Rido
+    affiliation: Universitas Negeri Jakarta
+  - family-names: Purnami
+    given-names: Ndaru Atmi
+    affiliation: Universitas Negeri Jakarta
+  - family-names: Alwansyah
+    given-names: Muhammad Arib
+    affiliation: Universitas Negeri Jakarta
+date-released: 2026-11-30
+version: "1.0"
+doi: 10.5281/zenodo.24672647
+repository-code: "https://github.com/rido-w/attack-flow-count-models-nf-unsw-nb15-v3"
+license: [MIT, CC-BY-NC-SA-4.0]
+keywords:
+  - count regression
+  - zero-inflated models
+  - beta-binomial
+  - network intrusion detection
+  - NF-UNSW-NB15-v3

@@ -1,0 +1,3 @@
+perbandingan,parameter_tambahan,LR,selisih_AIC_tersirat
+"ZINB (π intersep saja) vs NB2-W, 835 menit aktif",1,58.86151965294448,56.86151965294448
+"ZINB-W (π: intersep + W) vs NB2-W, 835 menit aktif",2,59.78441013900101,55.78441013900101
